@@ -67,23 +67,23 @@ const SPACES = ["srgb", "hsv", "hsl", "hsi", "lab", "cam16", "oklab"];
 const SPACE_META = {
 	srgb: {
 		title: "sRGB",
-		hint: "Strict sRGB · D65 · standard sRGB gamma — the classic Windows-style picker: hue across the square, saturation down it, brightness on the vertical slider. 8-bit values and decimals shown.",
+		hint: "Strict sRGB, white point D65.",
 	},
 	hsv: {
 		title: "HSV",
-		hint: "Standard HSV (hue–saturation–value), derived from gamma-encoded sRGB. Drag the hue × saturation wheel; V on the slider. HSV lives inside the gamma-encoded sRGB cube, so the whole wheel is in gamut (the outlined rim is the gamut boundary).",
+		hint: "Standard HSV (hue–saturation–value). The whole wheel is in gamut.",
 	},
 	hsl: {
 		title: "HSL",
-		hint: "Standard HSL (hue–saturation–lightness), derived from gamma-encoded sRGB. Drag the hue × saturation wheel; L on the slider. The whole wheel is in gamut (the outlined rim is the gamut boundary).",
+		hint: "Standard HSL (hue–saturation–lightness). The whole wheel is in gamut.",
 	},
 	hsi: {
 		title: "HSI",
-		hint: "Standard image-processing HSI (intensity = mean of RGB; the HSV/HSL transform family of Smith 1978). Drag the hue × saturation wheel; I on the slider. The outlined ring is the sRGB gamut boundary at this intensity — above I ≈ 33% the wheel rim leaves the gamut at high saturations.",
+		hint: "Standard image-processing HSI (hue-saturation-intensity). The outlined flower is the sRGB gamut boundary at this intensity. Below I=.33, this is simply the entire ring.",
 	},
 	lab: {
 		title: "CIELAB (LCh ab)",
-		hint: "CIELAB, 2° observer, D65 white. Drag the a*–b* wheel (hue = angle, C*ab = radius); L* on the slider. The outlined curve is the sRGB gamut boundary at this L*; shaded area is out of gamut. Out-of-gamut typed values are projected by reducing chroma.",
+		hint: "CIELAB, 2° observer, D65 white. The outlined curve is the sRGB gamut boundary at this L*; shaded area is out of gamut. Out-of-gamut typed values are projected by reducing chroma.",
 	},
 	cam16: {
 		title: "CIECAM16 (JCh ab)",
