@@ -1,0 +1,428 @@
+/* Color Picker — straight-white UI restyled live by the user's own theme.
+   All chrome colors derive from --app-fg / --app-bg (see app.js). */
+
+:root {
+	--app-fg: #202124;
+	--app-bg: #ffffff;
+	--border: color-mix(in srgb, var(--app-fg) 22%, var(--app-bg));
+	--border-strong: color-mix(in srgb, var(--app-fg) 45%, var(--app-bg));
+	--panel-bg: color-mix(in srgb, var(--app-fg) 3.5%, var(--app-bg));
+	--muted: color-mix(in srgb, var(--app-fg) 62%, var(--app-bg));
+	--accent: color-mix(in srgb, var(--app-fg) 80%, var(--app-bg));
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+	margin: 0;
+	padding: 0;
+}
+
+body {
+	background: var(--app-bg);
+	color: var(--app-fg);
+	font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	transition: background-color 120ms linear, color 120ms linear;
+}
+
+.app-header {
+	max-width: 1120px;
+	margin: 0 auto;
+	padding: 28px 24px 4px;
+}
+
+.app-header h1 {
+	margin: 0;
+	font-size: 26px;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.tagline {
+	margin: 6px 0 0;
+	color: var(--muted);
+	font-size: 13px;
+}
+
+.layout {
+	max-width: 1120px;
+	margin: 0 auto;
+	padding: 18px 24px 40px;
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 20px;
+	align-items: start;
+}
+
+#delta-e, #theme { grid-column: 1 / -1; }
+
+@media (max-width: 980px) {
+	.layout { grid-template-columns: 1fr; }
+}
+
+.card, .picker {
+	background: var(--panel-bg);
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	padding: 16px;
+}
+
+.picker-head {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	flex-wrap: wrap;
+	margin-bottom: 12px;
+}
+
+.picker-head h2 {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 650;
+	flex: 0 0 auto;
+}
+
+.colorbar {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+.swatch {
+	width: 84px;
+	height: 44px;
+	border-radius: 6px;
+	border: 1px solid var(--border-strong);
+	flex: 0 0 auto;
+}
+
+input.hex {
+	width: 11ch;
+	font: 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	text-transform: uppercase;
+}
+
+input[type="text"] {
+	background: var(--app-bg);
+	color: var(--app-fg);
+	border: 1px solid var(--border-strong);
+	border-radius: 5px;
+	padding: 6px 8px;
+}
+
+input[type="text"]:focus {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+.oog-note {
+	display: none;
+	font-size: 12px;
+	color: color-mix(in srgb, var(--app-fg) 85%, #e0a000);
+	border: 1px dashed var(--border-strong);
+	border-radius: 5px;
+	padding: 3px 8px;
+}
+
+.oog-note.visible { display: inline-block; }
+
+.theme-mode-note {
+	display: none;
+	font-size: 12.5px;
+	color: var(--muted);
+	margin: 0 0 10px;
+}
+
+.theme-mode-note.visible { display: block; }
+
+/* --- space panels --- */
+
+.panel {
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--app-bg);
+	margin-bottom: 8px;
+	overflow: hidden;
+}
+
+.panel.active { border-color: var(--border-strong); }
+
+.panel-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	width: 100%;
+	padding: 9px 12px;
+	background: transparent;
+	border: 0;
+	color: inherit;
+	font: inherit;
+	font-size: 13.5px;
+	font-weight: 600;
+	cursor: pointer;
+	text-align: left;
+}
+
+.panel-head:hover { background: var(--panel-bg); }
+
+.panel-head .summary {
+	font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	color: var(--muted);
+	font-weight: 400;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.panel.active .panel-head {
+	border-bottom: 1px solid var(--border);
+}
+
+.panel-body { display: none; padding: 12px; }
+.panel.active .panel-body { display: block; }
+
+.plane-wrap {
+	display: flex;
+	gap: 14px;
+	align-items: flex-start;
+	flex-wrap: wrap;
+	margin-bottom: 12px;
+}
+
+canvas.plane {
+	border: 1px solid var(--border-strong);
+	border-radius: 6px;
+	cursor: crosshair;
+	touch-action: none;
+	display: block;
+}
+
+canvas.plane.wheel {
+	border-radius: 50%;
+}
+
+canvas.plane.square {
+	border-radius: 3px;
+}
+
+/* Keep the sRGB brightness slider on the same row, to the right of the square. */
+.plane-wrap.nowrap {
+	flex-wrap: nowrap;
+}
+
+.controls-side.slider-col {
+	flex: 0 0 auto;
+	min-width: 0;
+	width: 72px;
+	align-self: stretch;
+	justify-content: center;
+}
+
+/* Vertical (up/down) brightness slider for the sRGB square picker. */
+.slider-row.vertical {
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+}
+
+.slider-row.vertical input[type="range"] {
+	writing-mode: vertical-lr;
+	direction: rtl;
+	width: 22px;
+	height: 260px;
+	flex: 0 0 auto;
+}
+
+.slider-row.vertical output {
+	text-align: center;
+}
+
+.controls-side {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 180px;
+	flex: 1 1 180px;
+}
+
+.slider-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 12.5px;
+}
+
+.slider-row label { flex: 0 0 34px; color: var(--muted); }
+.slider-row input[type="range"] { flex: 1 1 auto; accent-color: var(--app-fg); }
+.slider-row output { flex: 0 0 52px; text-align: right; font: 12px ui-monospace, monospace; }
+
+.plane-hint {
+	font-size: 12px;
+	color: var(--muted);
+	margin: 0;
+}
+
+/* --- fields --- */
+
+.fields {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 14px;
+}
+
+.field-group {
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	padding: 8px 10px;
+}
+
+.field-group legend {
+	font-size: 11px;
+	color: var(--muted);
+	padding: 0 4px;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.field {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+}
+
+.field label { color: var(--muted); }
+
+.field input {
+	width: 9.5ch;
+	font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	text-align: right;
+}
+
+.field .decimal {
+	font: 11px ui-monospace, monospace;
+	color: var(--muted);
+	min-width: 5ch;
+}
+
+/* --- delta E --- */
+
+.delta-grid {
+	display: flex;
+	gap: 22px;
+	align-items: center;
+	flex-wrap: wrap;
+	margin-top: 10px;
+}
+
+.delta-end {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font-size: 13px;
+}
+
+.delta-end .swatch { width: 44px; height: 32px; }
+
+.delta-metrics {
+	display: flex;
+	gap: 22px;
+	flex-wrap: wrap;
+}
+
+.metric { font-size: 13px; }
+
+.metric .value {
+	display: block;
+	font: 600 20px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.metric .caption { color: var(--muted); font-size: 11.5px; }
+
+.delta-legend {
+	font-size: 11.5px;
+	color: var(--muted);
+	margin: 10px 0 0;
+}
+
+/* --- theme --- */
+
+.theme-current {
+	display: flex;
+	gap: 18px;
+	align-items: center;
+	flex-wrap: wrap;
+	margin: 10px 0;
+	font-size: 13px;
+}
+
+.chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+	padding: 3px 10px 3px 4px;
+	font: 12px ui-monospace, monospace;
+}
+
+.chip .dot {
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	border: 1px solid var(--border-strong);
+}
+
+button.btn {
+	background: var(--app-bg);
+	color: var(--app-fg);
+	border: 1px solid var(--border-strong);
+	border-radius: 6px;
+	padding: 7px 14px;
+	font: 500 13.5px system-ui, sans-serif;
+	cursor: pointer;
+}
+
+button.btn:hover { border-color: var(--app-fg); }
+
+button.btn.primary {
+	background: var(--app-fg);
+	color: var(--app-bg);
+	border-color: var(--app-fg);
+}
+
+.theme-actions { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+
+.theme-preview {
+	border: 1px solid var(--border-strong);
+	border-radius: 8px;
+	padding: 18px 20px;
+	margin-top: 12px;
+	font-size: 15px;
+}
+
+.theme-preview .sample-heading { font-weight: 650; font-size: 17px; margin: 0 0 6px; }
+
+.theme-preview .sample-muted { font-size: 12.5px; opacity: 0.75; }
+
+.app-footer {
+	max-width: 1120px;
+	margin: 0 auto;
+	padding: 0 24px 32px;
+	color: var(--muted);
+	font-size: 11.5px;
+}
+
+h2.card-title {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 650;
+}
+
+.card p.help {
+	color: var(--muted);
+	font-size: 13px;
+	margin: 8px 0 0;
+}
