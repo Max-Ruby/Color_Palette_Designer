@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Color Picker</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1>Color Picker</h1>
+    <p class="tagline">
+      One color, many representations —
+      sRGB · HSV · HSL · HSI · CIELAB (LCh) · CIECAM16 (JCh) · OKLAB (OKLCH)
+    </p>
+  </header>
+
+  <main class="layout">
+    <section id="picker-main" class="picker" aria-label="Picked color"></section>
+    <section id="picker-ref" class="picker" aria-label="Reference color"></section>
+
+    <section id="delta-e" class="card" aria-label="Color difference"></section>
+
+    <section id="theme" class="card" aria-label="App theme"></section>
+  </main>
+
+  <footer class="app-footer">
+    <p>
+      Zero-dependency hand-written color science. sRGB (D65) · CIELAB (2° observer, D65) ·
+      standard image-processing HSI (Smith 1978 family; equations per Gonzalez &amp; Woods) ·
+      CIECAM16 (2016 CIE revision; dim surround, L<sub>A</sub> = 20 cd/m², D65) ·
+      OKLAB (D65) · CIEDE2000. Built strictly to SPECIFICATIONS.md.
+    </p>
+  </footer>
+
+  <script src="color.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
