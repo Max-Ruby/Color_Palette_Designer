@@ -50,8 +50,12 @@ function makeInstance(lin, title) {
 }
 
 const state = {
-	main: makeInstance(CS.hexToLin("#3B82F6"), "Picked color"),
-	ref: makeInstance(CS.hexToLin("#E5484D"), "Reference color"),
+	palette: [makeInstance(CS.hexToLin("#3B82F6"), "Color 1")],
+	activeIdx: 0,
+	main: null, // the active palette instance; assigned right after
+	paletteEls: null,
+	paletteTemplate: null, // template key when the palette came from a harmony template
+	lockTemplate: false,   // move all colors along with the active one
 	theme: { fg: "#202124", bg: "#ffffff" },
 	themeMode: null,               // null | "fg" | "bg"
 	themeBackupLin: null,
@@ -59,6 +63,7 @@ const state = {
 	themeEls: null,
 	deltaEls: null,
 };
+state.main = state.palette[0];
 
 /* ======================= color-space plumbing ======================== */
 
@@ -285,6 +290,253 @@ function linFromRect(space, L, u, v) {
 		return CS.linFromLab([Ll, u, v]);
 	}
 	return CS.linFromOklab([Ll / 100, u, v]);
+}
+
+/* ============================== palette ============================== */
+
+const MAX_PALETTE = 6;
+
+// Spaces that support harmony templates; hue is rotated in that space while
+// its saturation and third component (V/L/I) are held from the base color.
+const HARMONY_SPACES = new Set(["hsv", "hsl", "hsi"]);
+
+const HARMONY_TEMPLATES = {
+	complementary: { label: "Complementary", offsets: [180] },
+	splitComplementary: { label: "Split complementary", offsets: [165, 195] },
+	triadic: { label: "Triadic", offsets: [120, 240] },
+	tetradic: { label: "Tetradic", offsets: [90, 180, 270] },
+	pentadic: { label: "Pentadic", offsets: [72, 144, 216, 288] },
+	hexadic: { label: "Hexadic", offsets: [60, 120, 180, 240, 300] },
+};
+
+/**
+ * Build the palette section: the user starts with a single color and must
+ * explicitly ask for each additional color ("Pick color N…") up to six.
+ */
+function buildPalette(section) {
+	section.appendChild(el("h2", "card-title", "Palette"));
+	section.appendChild(
+		el(
+			"p",
+			"help",
+			"Design a palette of up to six colors. One color's picker is shown at a " +
+				"time; use \u201CPick color N\u201D to add the next color.",
+		),
+	);
+
+	const controls = el("div", "palette-controls");
+	const addBtn = el("button", "btn primary", `Pick color 2\u2026`);
+	addBtn.type = "button";
+	addBtn.addEventListener("click", addPaletteColor);
+	controls.appendChild(addBtn);
+
+	const harmony = el("div", "harmony");
+	harmony.appendChild(el("span", "harmony-label", "Palette from template:"));
+	for (const [key, t] of Object.entries(HARMONY_TEMPLATES)) {
+		const b = el("button", "btn small", t.label);
+		b.type = "button";
+		b.addEventListener("click", () => applyHarmonyTemplate(key));
+		harmony.appendChild(b);
+	}
+
+	// Lock-template toggle: while locked, editing the active color moves every
+	// other color along with it, keeping the template's hue relationships.
+	const lockWrap = el("label", "lock-toggle");
+	const lockInput = document.createElement("input");
+	lockInput.type = "checkbox";
+	lockInput.addEventListener("change", () => {
+		state.lockTemplate = lockInput.checked;
+		render();
+	});
+	lockWrap.append(lockInput, el("span", null, "Lock template"));
+	harmony.appendChild(lockWrap);
+
+	const strip = el("div", "palette-strip");
+	const containers = el("div", "palette-instances");
+	section.append(controls, harmony, strip, containers);
+	state.paletteEls = { strip, addBtn, containers, harmony, lockInput, lockWrap };
+
+	// null | template key: set when the palette was built from a harmony
+	// template; cleared when the user manually adds or removes a color.
+	state.paletteTemplate = null;
+
+	for (let i = 0; i < state.palette.length; i++) attachPaletteInstance(i);
+	syncPaletteStrip();
+	syncHarmonyControls();
+}
+
+/** Show the harmony-template row only while HSV/HSL/HSI is the active space. */
+function syncHarmonyControls() {
+	if (!state.paletteEls) return;
+	state.paletteEls.harmony.classList.toggle("visible", HARMONY_SPACES.has(state.main.active));
+	const { lockInput, lockWrap } = state.paletteEls;
+	lockInput.checked = Boolean(state.lockTemplate);
+	lockWrap.style.display = state.paletteTemplate ? "" : "none";
+}
+
+function renumberPalette() {
+	state.palette.forEach((p, k) => {
+		p.title = `Color ${k + 1}`;
+		if (p.titleEl) p.titleEl.textContent = p.title;
+	});
+}
+
+/**
+ * Replace the palette with a harmony template built from the active color:
+ * the active color stays as color 1 (unchanged); each template offset from
+ * its hue (in the active HSV/HSL/HSI space, same saturation and V/L/I)
+ * becomes one more palette color. The palette is resized to the template.
+ */
+function applyHarmonyTemplate(key) {
+	const t = HARMONY_TEMPLATES[key];
+	const inst = state.main;
+	const space = inst.active;
+	if (!t || !HARMONY_SPACES.has(space)) return;
+
+	const vals = displayVals(inst.lin, space);
+
+	// Tear down every palette instance except the base color (which may be at
+	// any index — it is the active instance, not necessarily palette[0]).
+	for (const old of state.palette) {
+		if (old === inst) continue;
+		if (old.container) old.container.remove();
+		old.container = null;
+	}
+	state.palette = [inst];
+
+	// Generate the template colors by rotating the hue.
+	for (const off of t.offsets) {
+		const v = [CS.wrap360(vals[0] + off), vals[1], vals[2]];
+		state.palette.push(makeInstance(linFromVals(space, v, true), ""));
+	}
+	state.paletteTemplate = key;
+	renumberPalette();
+
+	for (let i = 0; i < state.palette.length; i++) attachPaletteInstance(i);
+	setPaletteActive(0);
+}
+
+/**
+ * When the template is locked, every color other than the active one is
+ * regenerated from the template's hue offsets around the active color
+ * (same saturation and V/L/I), so the whole palette follows a drag/edit of
+ * the active color. The template palette is always ordered [base, offsets…].
+ */
+function refollowTemplate() {
+	if (!state.lockTemplate || !state.paletteTemplate) return;
+	const base = state.main;
+	const space = base.active;
+	if (!HARMONY_SPACES.has(space)) return;
+	const t = HARMONY_TEMPLATES[state.paletteTemplate];
+	const vals = displayVals(base.lin, space);
+	let k = 0;
+	for (const p of state.palette) {
+		if (p === base) continue;
+		const off = t.offsets[k++];
+		if (off === undefined) break;
+		p.lin = linFromVals(space, [CS.wrap360(vals[0] + off), vals[1], vals[2]], true);
+	}
+}
+
+function attachPaletteInstance(i) {
+	const inst = state.palette[i];
+	if (inst.container) {
+		inst.container.style.display = i === state.activeIdx ? "" : "none";
+		return;
+	}
+	const wrap = el("div", "palette-instance");
+	inst.container = wrap;
+	buildPicker(wrap, inst);
+	state.paletteEls.containers.appendChild(wrap);
+}
+
+function setPaletteActive(i) {
+	if (i < 0 || i >= state.palette.length) return;
+	state.activeIdx = i;
+	state.main = state.palette[i];
+	for (let k = 0; k < state.palette.length; k++) {
+		const c = state.palette[k].container;
+		if (c) c.style.display = k === i ? "" : "none";
+	}
+	setActive(state.main, state.main.active);
+	syncPaletteStrip();
+	render();
+}
+
+function addPaletteColor() {
+	if (state.palette.length >= MAX_PALETTE) return;
+	// A new color starts as a copy of the currently active color so the user
+	// can refine it from a known point.
+	const inst = makeInstance([...state.main.lin], `Color ${state.palette.length + 1}`);
+	state.palette.push(inst);
+	state.paletteTemplate = null; // the user has modified the template palette
+	state.lockTemplate = false;
+	attachPaletteInstance(state.palette.length - 1);
+	setPaletteActive(state.palette.length - 1);
+}
+
+function removePaletteColor(i) {
+	if (state.palette.length <= 1) return;
+	const inst = state.palette[i];
+	if (inst.container) inst.container.remove();
+	inst.container = null;
+	state.palette.splice(i, 1);
+	state.paletteTemplate = null; // the user has modified the template palette
+	state.lockTemplate = false;
+	renumberPalette();
+	if (state.activeIdx >= state.palette.length) state.activeIdx = state.palette.length - 1;
+	setPaletteActive(state.activeIdx);
+}
+
+/** Keep the chip strip in sync with the palette (structure + live colors). */
+function syncPaletteStrip() {
+	if (!state.paletteEls) return;
+	const { strip, addBtn } = state.paletteEls;
+	const pal = state.palette;
+
+	while (strip.children.length > pal.length) strip.lastElementChild.remove();
+	while (strip.children.length < pal.length) {
+		const chip = el("div", "palette-chip");
+		const num = el("span", "chip-num");
+		const dot = el("span", "chip-dot");
+		const hex = el("span", "chip-hex");
+		chip.append(num, dot, hex);
+		chip.addEventListener("click", () => setPaletteActive(chip._idx));
+		strip.appendChild(chip);
+	}
+
+	Array.from(strip.children).forEach((chip, i) => {
+		const inst = pal[i];
+		const hex = CS.linToHex(inst.lin);
+		chip._idx = i;
+		chip.querySelector(".chip-num").textContent = String(i + 1);
+		chip.querySelector(".chip-dot").style.background = hex;
+		chip.querySelector(".chip-hex").textContent = hex;
+		chip.title = `Show color ${i + 1}'s picker`;
+		chip.classList.toggle("active", i === state.activeIdx);
+
+		let del = chip.querySelector(".chip-del");
+		if (pal.length > 1) {
+			if (!del) {
+				del = el("button", "chip-del", "\u00d7");
+				del.type = "button";
+				del.addEventListener("click", e => {
+					e.stopPropagation();
+					removePaletteColor(del._idx);
+				});
+				chip.appendChild(del);
+			}
+			del.style.display = "";
+			del._idx = i;
+			del.setAttribute("aria-label", `Remove color ${i + 1}`);
+		} else if (del) {
+			del.style.display = "none";
+		}
+	});
+
+	addBtn.disabled = pal.length >= MAX_PALETTE;
+	addBtn.textContent =
+		pal.length >= MAX_PALETTE ? "Maximum of six colors" : `Pick color ${pal.length + 1}\u2026`;
 }
 
 /* ============================ 2-D planes ============================= */
@@ -618,6 +870,48 @@ function renderPlane(inst) {
 	ctx.putImageData(img, 0, 0);
 	if (boundary) drawBoundary(ctx, boundary, W, H);
 
+	// Template spokes: when the palette was built from a harmony template,
+	// draw a stick from the center of the plane to each palette color's dot.
+	if (state.paletteTemplate && state.palette.length > 1) {
+		const cx = W / 2;
+		const cy = H / 2;
+		for (const p of state.palette) {
+			const pInfo = p === inst ? info : planeInfo(p.lin, space);
+			if (!pInfo.marker) continue;
+			const x = CS.clamp(pInfo.marker[0], 0, 1) * W;
+			const y = CS.clamp(pInfo.marker[1], 0, 1) * H;
+			ctx.beginPath();
+			ctx.moveTo(cx, cy);
+			ctx.lineTo(x, y);
+			ctx.lineWidth = 2.5;
+			ctx.strokeStyle = "rgba(255,255,255,0.8)";
+			ctx.stroke();
+			ctx.lineWidth = 1;
+			ctx.strokeStyle = "rgba(0,0,0,0.55)";
+			ctx.stroke();
+		}
+	}
+
+	// Palette dots (SPECIFICATIONS.md §6a): every palette color is drawn as a
+	// small filled dot at its position on this plane. The active color's dot
+	// sits inside the marker ring drawn below.
+	for (const p of state.palette) {
+		const pInfo = p === inst ? info : planeInfo(p.lin, space);
+		if (!pInfo.marker) continue;
+		const x = CS.clamp(pInfo.marker[0], 0, 1) * W;
+		const y = CS.clamp(pInfo.marker[1], 0, 1) * H;
+		ctx.beginPath();
+		ctx.arc(x, y, 4, 0, 2 * Math.PI);
+		ctx.fillStyle = CS.linToHex(p.lin);
+		ctx.fill();
+		ctx.lineWidth = 2;
+		ctx.strokeStyle = "rgba(255,255,255,0.9)";
+		ctx.stroke();
+		ctx.lineWidth = 1;
+		ctx.strokeStyle = "rgba(0,0,0,0.9)";
+		ctx.stroke();
+	}
+
 	// Current-position marker.
 	if (info.marker) {
 		const x = CS.clamp(info.marker[0], 0, 1) * W;
@@ -817,8 +1111,8 @@ function renderFields(inst, space) {
 /* ========================= picker construction ======================= */
 
 function buildPicker(section, inst) {
-	section.appendChild(el("h2", null)).textContent = inst.title;
-	// (h2 is appended above; keep a reference for clarity)
+	inst.titleEl = el("h2", null, inst.title);
+	section.appendChild(inst.titleEl);
 	const head = el("div", "picker-head");
 
 	inst.swatch = el("div", "swatch");
@@ -897,6 +1191,7 @@ function setActive(inst, space) {
 		inst.panels[s].panel.classList.toggle("active", s === space);
 	}
 	renderInstance(inst);
+	if (inst === state.main) syncHarmonyControls();
 }
 
 function renderInstance(inst) {
@@ -918,51 +1213,56 @@ function renderInstance(inst) {
 
 /* ============================= ΔE section ============================ */
 
+const DELTA_METRICS = {
+	de2000: { label: "CIEDE2000 ΔE\u2080\u2080 (primary)" },
+	deab: { label: "CIELAB ΔE*ab" },
+	deok: { label: "OKLAB ΔE" },
+};
+
+function deltaValue(metric, labs, oks, i, j) {
+	switch (metric) {
+		case "deab":
+			return CS.deltaEAb(labs[i], labs[j]);
+		case "deok":
+			return CS.deltaEOk(oks[i], oks[j]);
+		default:
+			return CS.deltaE2000(labs[i], labs[j]);
+	}
+}
+
+/**
+ * Pairwise color-difference matrix for the palette. Row/column headers are
+ * color chips (click one to make that color active); cells show the selected
+ * metric's distance. The table structure is rebuilt only when the palette
+ * size changes; cell values update in place on every render.
+ */
 function buildDeltaE(section) {
 	section.appendChild(el("h2", "card-title", "Color difference"));
 	section.appendChild(
 		el(
 			"p",
 			"help",
-			"Perceptual difference between the picked color and the reference color. " +
-				"Edit the reference with its own picker above.",
+			"Pairwise perceptual color difference between every pair of palette " +
+				"colors. CIEDE2000 is the primary metric; the others are shown " +
+				"alongside. Click a row or column header to show that color's picker.",
 		),
 	);
 
-	const grid = el("div", "delta-grid");
+	const bar = el("div", "delta-metric-select");
+	const buttons = {};
+	for (const [key, meta] of Object.entries(DELTA_METRICS)) {
+		const b = el("button", "btn small", meta.label);
+		b.type = "button";
+		b.addEventListener("click", () => {
+			state.deltaEls.metric = key;
+			renderDeltaE();
+		});
+		bar.appendChild(b);
+		buttons[key] = b;
+	}
 
-	const mkEnd = label => {
-		const end = el("div", "delta-end");
-		const sw = el("div", "swatch");
-		const txt = el("div");
-		txt.appendChild(el("div", null, label));
-		const hexEl = el("div", null);
-		hexEl.style.font = "12px ui-monospace, monospace";
-		hexEl.style.color = "var(--muted)";
-		txt.appendChild(hexEl);
-		end.append(sw, txt);
-		grid.appendChild(end);
-		return { sw, hexEl };
-	};
-
-	const mainEnd = mkEnd("Picked");
-	const refEnd = mkEnd("Reference");
-
-	const metrics = el("div", "delta-metrics");
-	const mkMetric = caption => {
-		const m = el("div", "metric");
-		const value = el("span", "value", "—");
-		const cap = el("span", "caption", caption);
-		m.append(value, cap);
-		metrics.appendChild(m);
-		return value;
-	};
-	const v2000 = mkMetric("CIEDE2000 ΔE₀₀ (primary)");
-	const vAb = mkMetric("CIELAB ΔE*ab (D65, 2°)");
-	const vOk = mkMetric("OKLAB ΔE");
-	grid.appendChild(metrics);
-
-	section.appendChild(grid);
+	const tableWrap = el("div", "delta-table-wrap");
+	section.append(bar, tableWrap);
 	section.appendChild(
 		el(
 			"p",
@@ -972,27 +1272,83 @@ function buildDeltaE(section) {
 		),
 	);
 
-	state.deltaEls = { mainEnd, refEnd, v2000, vAb, vOk };
+	state.deltaEls = { metric: "de2000", buttons, tableWrap, n: -1 };
 }
 
 function renderDeltaE() {
-	const { mainEnd, refEnd, v2000, vAb, vOk } = state.deltaEls;
-	const mainLin = state.main.lin;
-	const refLin = state.ref.lin;
+	const els = state.deltaEls;
+	const pal = state.palette;
+	const n = pal.length;
 
-	mainEnd.sw.style.background = CS.linToHex(mainLin);
-	mainEnd.hexEl.textContent = CS.linToHex(mainLin);
-	refEnd.sw.style.background = CS.linToHex(refLin);
-	refEnd.hexEl.textContent = CS.linToHex(refLin);
+	if (els.n !== n) {
+		els.n = n;
+		els.tableWrap.textContent = "";
+		const table = el("table", "delta-matrix");
+		const thead = document.createElement("thead");
+		const hrow = document.createElement("tr");
+		hrow.appendChild(el("th", "corner", ""));
+		const tbody = document.createElement("tbody");
+		const colHeads = [];
+		const rowHeads = [];
+		const cells = [];
+		for (let i = 0; i < n; i++) {
+			const th = el("th", "col-head");
+			th.addEventListener("click", () => setPaletteActive(i));
+			hrow.appendChild(th);
+			colHeads.push(th);
+		}
+		thead.appendChild(hrow);
+		table.appendChild(thead);
+		for (let i = 0; i < n; i++) {
+			const tr = document.createElement("tr");
+			const th = el("th", "row-head");
+			th.addEventListener("click", () => setPaletteActive(i));
+			tr.appendChild(th);
+			rowHeads.push(th);
+			const row = [];
+			for (let j = 0; j < n; j++) {
+				const td = el("td");
+				tr.appendChild(td);
+				row.push(td);
+			}
+			cells.push(row);
+			tbody.appendChild(tr);
+		}
+		table.appendChild(tbody);
+		els.tableWrap.appendChild(table);
+		els.colHeads = colHeads;
+		els.rowHeads = rowHeads;
+		els.cells = cells;
+	}
 
-	const lab1 = CS.labFromLin(mainLin);
-	const lab2 = CS.labFromLin(refLin);
-	const ok1 = CS.oklabFromLin(mainLin);
-	const ok2 = CS.oklabFromLin(refLin);
+	const labs = pal.map(p => CS.labFromLin(p.lin));
+	const oks = pal.map(p => CS.oklabFromLin(p.lin));
 
-	v2000.textContent = fx(CS.deltaE2000(lab1, lab2), 2);
-	vAb.textContent = fx(CS.deltaEAb(lab1, lab2), 2);
-	vOk.textContent = fx(CS.deltaEOk(ok1, ok2), 2);
+	const fillHead = (h, i) => {
+		h.textContent = "";
+		const chip = el("span", "head-chip");
+		const num = el("span", "head-num", String(i + 1));
+		const dot = el("span", "head-dot");
+		dot.style.background = CS.linToHex(pal[i].lin);
+		chip.append(num, dot);
+		h.appendChild(chip);
+		h.title = `Show color ${i + 1}'s picker`;
+		h.classList.toggle("active", i === state.activeIdx);
+	};
+
+	for (let i = 0; i < n; i++) {
+		fillHead(els.colHeads[i], i);
+		fillHead(els.rowHeads[i], i);
+		for (let j = 0; j < n; j++) {
+			const td = els.cells[i][j];
+			td.textContent = fx(deltaValue(els.metric, labs, oks, i, j), 2);
+			td.classList.toggle("diag", i === j);
+		}
+	}
+
+	for (const key of Object.keys(DELTA_METRICS)) {
+		els.buttons[key].classList.toggle("selected", key === els.metric);
+	}
 }
 
 /* ============================= theme ================================= */
@@ -1129,8 +1485,10 @@ function renderTheme() {
 
 function render() {
 	applyThemeVars();
+	refollowTemplate();
 	renderInstance(state.main);
-	renderInstance(state.ref);
+	syncPaletteStrip(); // keep chip hex values live
+	syncHarmonyControls();
 	renderDeltaE();
 	renderTheme();
 }
@@ -1143,16 +1501,9 @@ if (typeof window !== "undefined") {
 /* =============================== init ================================ */
 
 document.addEventListener("DOMContentLoaded", () => {
-	buildPicker($("#picker-main"), state.main);
-	buildPicker($("#picker-ref"), state.ref);
+	buildPalette($("#picker-main"));
 	buildDeltaE($("#delta-e"));
 	buildTheme($("#theme"));
-
-	// The h2 titles were added in buildPicker; make them card titles.
-	for (const sel of ["#picker-main", "#picker-ref"]) {
-		const h2 = $(sel + " h2");
-		if (h2) h2.className = "card-title";
-	}
 
 	render();
 });
