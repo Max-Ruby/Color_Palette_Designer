@@ -23,5 +23,3 @@ Right now this is just an AI slop color picker. I'm going to add the following t
 TO DO
 -----
 1) A whitepaper explaining what the color spaces are, and my design choices.
-2) A simple tool to help people pick color palettes from the color spaces.
-3) Make the site look like it's not AI slop.
