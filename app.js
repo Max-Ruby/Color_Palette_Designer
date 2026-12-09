@@ -49,6 +49,27 @@ function makeInstance(lin, title) {
 	};
 }
 
+/* Match the host site's theme. The site (assets/js/main.js) stores the
+   reader's choice in localStorage under "mr-theme" and defaults to dark;
+   the two palettes below mirror the tokens in the site's main.css. */
+function siteTheme() {
+	try {
+		var t = localStorage.getItem("mr-theme");
+		if (t === "light" || t === "dark") return t;
+	} catch (e) { /* private mode / file:// — fall back to dark */ }
+	return "dark";
+}
+
+const SITE_THEMES = {
+	/* deep navy ground, chalk ink */
+	dark:  { fg: "#eef1f2", bg: "#0a1626" },
+	/* soft teal ground, deep teal ink */
+	light: { fg: "#0d2a2c", bg: "#cfe9e4" }
+};
+
+/* The light-theme accent (--accent) lives in styles.css behind this
+   attribute, so the tool's chrome accent follows along too. */
+document.documentElement.setAttribute("data-tool-theme", siteTheme());
 const state = {
 	palette: [makeInstance(CS.hexToLin("#3B82F6"), "Color 1")],
 	activeIdx: 0,
@@ -56,7 +77,7 @@ const state = {
 	paletteEls: null,
 	paletteTemplate: null, // template key when the palette came from a harmony template
 	lockTemplate: false,   // move all colors along with the active one
-	theme: { fg: "#202124", bg: "#ffffff" },
+	theme: { ...SITE_THEMES[document.documentElement.getAttribute("data-tool-theme") || "dark"] },
 	themeMode: null,               // null | "fg" | "bg"
 	themeBackupLin: null,
 	themeNote: null,
@@ -92,7 +113,7 @@ const SPACE_META = {
 	},
 	cam16: {
 		title: "CIECAM16 (JCh ab)",
-		hint: "CIECAM16 (2016 CIE revision). Fixed conditions: dim surround, L_A = 20 cd/m² (20% of a 100 cd/m² display white), D65 adapting white. Drag the JCh wheel (hue = angle, C = radius); J on the slider. The outlined curve is the sRGB gamut boundary at this J; shaded area is out of gamut.",
+		hint: "CIECAM16 (2016 CIE revision). Fixed conditions: dim surround, L_A = 20 cd/m² (20% of a 100 cd/m² display white), D65 adapting white. Drag the JCh wheel (hue = angle, C = radius); J on the slider. The outlined curve is the sRGB gamut boundary at this J; shaded area is out of gamut. The dashed red curve bounds the CIECAM16 solid: past it (the blanked region) no color exists, and picking there sets chroma to the highest valid value.",
 	},
 	oklab: {
 		title: "OKLAB (OKLCH)",
@@ -297,8 +318,13 @@ function linFromRect(space, L, u, v) {
 const MAX_PALETTE = 6;
 
 // Spaces that support harmony templates; hue is rotated in that space while
-// its saturation and third component (V/L/I) are held from the base color.
-const HARMONY_SPACES = new Set(["hsv", "hsl", "hsi"]);
+// its saturation/chroma and third component (V/L/I, L*, J, L) are held from
+// the base color. Out-of-gamut results are projected by reducing chroma
+// (hue and lightness kept, per SPECIFICATIONS.md §3).
+const HARMONY_SPACES = new Set(["hsv", "hsl", "hsi", "lab", "cam16", "oklab"]);
+
+// Index of the hue component in each harmony space's displayVals array.
+const HUE_INDEX = { hsv: 0, hsl: 0, hsi: 0, lab: 2, cam16: 2, oklab: 2 };
 
 const HARMONY_TEMPLATES = {
 	complementary: { label: "Complementary", offsets: [180] },
@@ -405,8 +431,10 @@ function applyHarmonyTemplate(key) {
 	state.palette = [inst];
 
 	// Generate the template colors by rotating the hue.
+	const hi = HUE_INDEX[space];
 	for (const off of t.offsets) {
-		const v = [CS.wrap360(vals[0] + off), vals[1], vals[2]];
+		const v = [...vals];
+		v[hi] = CS.wrap360(vals[hi] + off);
 		state.palette.push(makeInstance(linFromVals(space, v, true), ""));
 	}
 	state.paletteTemplate = key;
@@ -429,12 +457,15 @@ function refollowTemplate() {
 	if (!HARMONY_SPACES.has(space)) return;
 	const t = HARMONY_TEMPLATES[state.paletteTemplate];
 	const vals = displayVals(base.lin, space);
+	const hi = HUE_INDEX[space];
 	let k = 0;
 	for (const p of state.palette) {
 		if (p === base) continue;
 		const off = t.offsets[k++];
 		if (off === undefined) break;
-		p.lin = linFromVals(space, [CS.wrap360(vals[0] + off), vals[1], vals[2]], true);
+		const v = [...vals];
+		v[hi] = CS.wrap360(vals[hi] + off);
+		p.lin = linFromVals(space, v, true);
 	}
 }
 
@@ -588,6 +619,8 @@ const polar = (thDeg, r) => {
  *  - rimSpace:    space chroma at canvas radius 1 (wheel spaces only)
  *  - edgeAt(th):  wheel edge radius in canvas units at hue angle th
  *  - gamutR(th):  sRGB gamut boundary radius at hue angle th, space units
+ *  - solidR(th):  (cam16 only) CAM16 solid boundary radius at hue angle th;
+ *                 beyond it the CIECAM16 inverse is undefined
  */
 function planeInfo(lin, space) {
 	const g = CS.linToGamma(lin);
@@ -718,6 +751,10 @@ function planeInfo(lin, space) {
 				const [th, rho] = wheelCoords(u, w);
 				return [th, Math.min(rho, 1)];
 			};
+			// Largest chroma representable in CIECAM16 at this J and hue angle.
+			// Past the CAM16 solid boundary the inverse is undefined; the wheel
+			// blanks that region out and picks there clamp to this boundary.
+			const solidR = th => searchRadius(CAM_C_MAX * 2, c => CS.cam16InSolid(J, c, th));
 			return {
 				wheel: true,
 				fixed: `J = ${fx(J, 2)}`,
@@ -733,8 +770,13 @@ function planeInfo(lin, space) {
 				],
 				pick: (u, w) => {
 					const [th, rho] = coords(u, w);
-					return [J, rho * CAM_C_MAX, th];
+					// Picking beyond the CAM16 solid sets chroma to the largest
+					// valid value at this hue instead of an undefined color.
+					// The small margin keeps us off the numerically unstable
+					// exact boundary (responses approaching ±400).
+					return [J, Math.min(rho * CAM_C_MAX, solidR(th) * (1 - 1e-3)), th];
 				},
+				solidR,
 				gamutR: th => searchRadius(240, C => CS.inSrgbGamut(CS.linFromCam16(J, C, th))),
 			};
 		}
@@ -804,6 +846,57 @@ function computeBoundary(info, space, W, H) {
 	return { pts, edge, tint: inside };
 }
 
+/**
+ * Compute the CAM16 solid boundary as canvas points for a wheel whose plane
+ * info defines solidR. Returns null when the boundary lies entirely outside
+ * the wheel (the whole plane is representable in CIECAM16).
+ *  - pts: closed polar curve = CAM16 solid boundary at the held J
+ */
+function computeSolidBoundary(info, W, H) {
+	if (!info.solidR) return null;
+	const R = Math.min(W, H) / 2;
+	const pts = [];
+	let minR = Infinity;
+	for (let d = 0; d < 360; d++) {
+		const rs = info.solidR(d) / info.rimSpace;
+		minR = Math.min(minR, rs);
+		const [cs, ss] = polar(d, rs);
+		pts.push([W / 2 + cs * R, H / 2 - ss * R]);
+	}
+	if (minR >= 1 - 0.004) return null;
+	return { pts };
+}
+
+/**
+ * Draw the CAM16 solid boundary and blank out everything beyond it. The
+ * region past the boundary has no CIECAM16 representation: it is erased
+ * (the panel shows through) and ringed with a dashed warning curve.
+ */
+function drawSolidBoundary(ctx, b, W, H) {
+	// Erase everything outside the boundary curve.
+	ctx.save();
+	ctx.globalCompositeOperation = "destination-out";
+	ctx.beginPath();
+	ctx.rect(0, 0, W, H);
+	b.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+	ctx.closePath();
+	ctx.fill("evenodd");
+	ctx.restore();
+	// Dashed warning curve with a light halo so it reads on both themes.
+	ctx.beginPath();
+	b.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+	ctx.closePath();
+	ctx.setLineDash([]);
+	ctx.lineWidth = 3;
+	ctx.strokeStyle = "rgba(255,255,255,0.8)";
+	ctx.stroke();
+	ctx.setLineDash([6, 4]);
+	ctx.lineWidth = 1.5;
+	ctx.strokeStyle = "rgba(196,48,48,0.95)";
+	ctx.stroke();
+	ctx.setLineDash([]);
+}
+
 /** Draw the gamut boundary (shaded out-of-gamut region + double-stroked line). */
 function drawBoundary(ctx, b, W, H) {
 	if (b.tint) {
@@ -864,11 +957,17 @@ function renderPlane(inst) {
 				img.data[i + 3] = 255;
 			}
 		}
-		inst.cacheData = { key, img, boundary: computeBoundary(info, space, W, H) };
+		inst.cacheData = {
+			key,
+			img,
+			boundary: computeBoundary(info, space, W, H),
+			solid: computeSolidBoundary(info, W, H),
+		};
 	}
-	const { img, boundary } = inst.cacheData;
+	const { img, boundary, solid } = inst.cacheData;
 	ctx.putImageData(img, 0, 0);
 	if (boundary) drawBoundary(ctx, boundary, W, H);
+	if (solid) drawSolidBoundary(ctx, solid, W, H);
 
 	// Template spokes: when the palette was built from a harmony template,
 	// draw a stick from the center of the plane to each palette color's dot.
@@ -1130,7 +1229,7 @@ function buildPicker(section, inst) {
 	});
 	inst.oogNote = el("span", "oog-note", "⚠ Outside the sRGB gamut — swatch shows the clipped approximation.");
 
-	head.append(inst.swatch, inst.hexInput, inst.oogNote);
+	head.append(inst.swatch, inst.hexInput);
 
 	const themeNote = el("p", "theme-mode-note");
 	inst.themeNote = themeNote;
@@ -1180,7 +1279,8 @@ function buildPicker(section, inst) {
 		inst.panels[space] = { panel, summary: summaryEl };
 	}
 
-	section.append(head, themeNote, panels);
+	// The gamut warning goes below the picker, not above it.
+	section.append(head, themeNote, panels, inst.oogNote);
 	setActive(inst, inst.active);
 }
 
@@ -1209,6 +1309,155 @@ function renderInstance(inst) {
 			renderSliders(inst, space);
 		}
 	}
+}
+
+/* =========================== color swath ============================ */
+
+const SWATH_SIZE = 440;
+
+/** Fill the wheel as `k` pie segments (starting at 12 o'clock) up to radius `rad`. */
+function fillSegments(ctx, cx, cy, rad, k, hexes) {
+	for (let i = 0; i < k; i++) {
+		const a0 = -Math.PI / 2 + (i * 2 * Math.PI) / k;
+		const a1 = a0 + (2 * Math.PI) / k;
+		if (k === 1) {
+			// Single color: a plain circle — no spoke from the center.
+			ctx.beginPath();
+			ctx.arc(cx, cy, rad, 0, 2 * Math.PI);
+		} else {
+			ctx.beginPath();
+			ctx.moveTo(cx, cy);
+			ctx.arc(cx, cy, rad, a0, a1);
+			ctx.closePath();
+		}
+		ctx.fillStyle = hexes[i];
+		ctx.fill();
+		// Stroke with the shape's own fill: covers antialiasing seams
+		// between neighbours without drawing a visible boundary line.
+		ctx.lineWidth = 1.5;
+		ctx.strokeStyle = hexes[i];
+		ctx.stroke();
+	}
+}
+
+/** Fill a filled circle centered at (cx,cy). */
+function fillDot(ctx, cx, cy, r, hex) {
+	ctx.beginPath();
+	ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+	ctx.fillStyle = hex;
+	ctx.fill();
+	ctx.lineWidth = 1.5;
+	ctx.strokeStyle = hex;
+	ctx.stroke();
+}
+
+/**
+ * Draw the palette as a single swath:
+ *  - 1–3 colors: a wheel broken into one, two, or three segments.
+ *  - 4 colors:   a three-segment wheel with the fourth color in a circle in the center.
+ *  - 5 colors:   the same, plus the fifth color as an outer ring and as a large
+ *                dot inside the center circle.
+ *  - 6 colors:   the same, plus the sixth color as a dot in each region except
+ *                the outer ring: on the boundaries between the three wheel
+ *                colors, at the bottom of the center circle, and overlaid on
+ *                the center dot.
+ */
+function renderSwath() {
+	if (!state.swathEls) return;
+	const cv = state.swathEls.canvas;
+	const ctx = cv.getContext("2d");
+	const W = cv.width;
+	const H = cv.height;
+	ctx.clearRect(0, 0, W, H);
+
+	const pal = state.palette;
+	const n = pal.length;
+	const hexes = pal.map(p => CS.linToHex(p.lin));
+
+	const cx = W / 2;
+	const cy = H / 2;
+	const R = Math.min(W, H) / 2 - 2;
+
+	// 1–3 colors: plain segmented wheel.
+	if (n <= 3) {
+		fillSegments(ctx, cx, cy, R, n, hexes);
+		return;
+	}
+
+	// 4+ colors: three-segment wheel + center circle; 5/6 add an outer ring.
+	let rad = R;
+	if (n >= 5) {
+		// Outer ring (fifth color): annulus from R inward. Fill and stroke the
+		// two circles as separate paths so no connector tick is drawn.
+		const t = R * 0.14;
+		ctx.beginPath();
+		ctx.arc(cx, cy, R, 0, 2 * Math.PI);
+		ctx.arc(cx, cy, R - t, 0, 2 * Math.PI, true);
+		ctx.fillStyle = hexes[4];
+		ctx.fill("evenodd");
+		// Outline the ring with its own fill so its edges blend into the
+		// colours inside and outside it.
+		ctx.lineWidth = 1.5;
+		ctx.strokeStyle = hexes[4];
+		for (const rr of [R, R - t]) {
+			ctx.beginPath();
+			ctx.arc(cx, cy, rr, 0, 2 * Math.PI);
+			ctx.stroke();
+		}
+		rad = R - t;
+	}
+	fillSegments(ctx, cx, cy, rad, 3, hexes);
+
+	// Center circle for the fourth color (stays inside the wheel).
+	const half = rad * 0.38;
+	fillDot(ctx, cx, cy, half, hexes[3]);
+
+	/** Fill a dot with the sixth color. */
+	const dot6 = (x, y, r) => fillDot(ctx, x, y, r, hexes[5]);
+
+	if (n >= 5) {
+		if (n === 6) {
+			// Sixth color: a small dot on each boundary between two wheel
+			// colors (the segment boundaries, starting at 12 o'clock).
+			for (let i = 0; i < 3; i++) {
+				const ab = -Math.PI / 2 + (i * 2 * Math.PI) / 3;
+				const d = rad * 0.6;
+				dot6(cx + d * Math.cos(ab), cy + d * Math.sin(ab), rad * 0.11);
+			}
+			// A smaller dot at the bottom of the center circle.
+			dot6(cx, cy + half * 0.66, half * 0.16);
+		}
+		// Dot of the fifth color inside the center circle.
+		const dotR = half * 0.42;
+		fillDot(ctx, cx, cy, dotR, hexes[4]);
+		if (n === 6) {
+			// Sixth color: a dot overlaid on the fifth-color dot.
+			dot6(cx, cy, dotR * 0.45);
+		}
+	}
+}
+
+function buildSwath(section) {
+	section.appendChild(el("h2", "card-title", "Color swath"));
+	section.appendChild(
+		el(
+			"p",
+			"help",
+			"The color palette. For one, two, or three colors this is just a " +
+				"wheel; four colors add a center circle; five add an outer ring and an " +
+				"inner dot; six add a dot in every region but the outer ring." +
+				" This was made so that every color shares a boundary with every other color." ,
+		),
+	);
+	const wrap = el("div", "swath-wrap");
+	const canvas = document.createElement("canvas");
+	canvas.className = "swath-canvas";
+	canvas.width = SWATH_SIZE;
+	canvas.height = SWATH_SIZE;
+	canvas.setAttribute("aria-label", "Palette swath");
+	wrap.appendChild(canvas);
+	section.appendChild(wrap);
+	state.swathEls = { canvas };
 }
 
 /* ============================= ΔE section ============================ */
@@ -1365,9 +1614,15 @@ function currentThemePreview() {
 
 function applyThemeVars() {
 	const t = currentThemePreview();
-	const root = document.documentElement.style;
+	const rootEl = document.documentElement;
+	const root = rootEl.style;
 	root.setProperty("--app-fg", t.fg);
 	root.setProperty("--app-bg", t.bg);
+	/* keep the accent (and color-scheme) matched to the ground lightness:
+	   a light proposed background switches to the light-theme accent */
+	const lum = CS.hexToLin(state.theme.bg);
+	const lightness = 0.2126 * lum[0] + 0.7152 * lum[1] + 0.0722 * lum[2];
+	rootEl.setAttribute("data-tool-theme", lightness > 0.35 ? "light" : "dark");
 }
 
 function enterThemeMode(mode) {
@@ -1489,6 +1744,7 @@ function render() {
 	renderInstance(state.main);
 	syncPaletteStrip(); // keep chip hex values live
 	syncHarmonyControls();
+	renderSwath();
 	renderDeltaE();
 	renderTheme();
 }
@@ -1502,6 +1758,7 @@ if (typeof window !== "undefined") {
 
 document.addEventListener("DOMContentLoaded", () => {
 	buildPalette($("#picker-main"));
+	buildSwath($("#swath"));
 	buildDeltaE($("#delta-e"));
 	buildTheme($("#theme"));
 

@@ -338,7 +338,9 @@ const CS = (() => {
 		function unadapt(coords, fl) {
 			const constant = (100 / fl) * 27.13 ** (1 / ADAPTED);
 			return coords.map(cc => {
-				const a = Math.abs(cc);
+				// Clamp below 400 so the fractional power never sees a
+				// negative base (which would yield NaN).
+				const a = Math.min(Math.abs(cc), 400 - 1e-9);
 				return Math.sign(cc) * constant * (a / (400 - a)) ** (1 / ADAPTED);
 			});
 		}
@@ -364,17 +366,30 @@ const CS = (() => {
 				env.NC *
 				env.ncb *
 				zdiv(et * Math.hypot(a, b), rgbA[0] + rgbA[1] + 1.05 * rgbA[2] + 0.305);
-			const alpha = t ** 0.9 * (1.64 - 0.29 ** env.n) ** 0.73;
+			// t can go negative when the summed cone response dips below the
+			// 0.305 offset floor for very dark out-of-gamut colors; clamp so
+			// the fractional power stays real.
+			const alpha = Math.max(t, 0) ** 0.9 * (1.64 - 0.29 ** env.n) ** 0.73;
 			const A = env.nbb * (2 * rgbA[0] + rgbA[1] + 0.05 * rgbA[2]);
-			const Jroot = (A / env.aW) ** (0.5 * env.c * env.z);
+			// A can go negative for very dark, strongly out-of-gamut colors;
+			// a negative base raised to a fractional power would be NaN, so
+			// clamp the lightness response at zero.
+			const Jroot = A > 0 ? (A / env.aW) ** (0.5 * env.c * env.z) : 0;
 			const J = 100 * Jroot * Jroot;
 			const C = alpha * Jroot;
 			return { J, C, h: wrap360(deg(hRad)) };
 		}
 
-		/** Inverse: {J, C, h} -> XYZ (D65, relative). */
-		function fromCiecam16(J, C, h) {
-			if (J <= 0) return [0, 0, 0];
+		/**
+		 * Core inverse: {J, C, h} -> XYZ (D65, relative), or null when the
+		 * point lies outside the CAM16 solid. The solid boundary is hit at
+		 * low J with high chroma on hues where 11·cos h + 108·sin h < 0:
+		 * there the denominator 23·p1 + t·(11·cos h + 108·sin h) reaches
+		 * zero, and past it the cone responses leave the (−400, 400) range
+		 * that the unadapt curve is defined on. Computing blindly through
+		 * that region flips the hue (bright complement) or yields NaN.
+		 */
+		function fromCiecam16Core(J, C, h) {
 			const hRad = rad(wrap360(h));
 			const cosh = Math.cos(hRad);
 			const sinh = Math.sin(hRad);
@@ -385,17 +400,46 @@ const CS = (() => {
 			const A = env.aW * Jroot ** (2 / env.c / env.z);
 			const p1 = (5e4 / 13) * env.NC * env.ncb * et;
 			const p2 = A / env.nbb;
-			const r = 23 * (p2 + 0.305) * zdiv(t, 23 * p1 + t * (11 * cosh + 108 * sinh));
+			const den = 23 * p1 + t * (11 * cosh + 108 * sinh);
+			if (!(den > 0)) return null;
+			const r = 23 * (p2 + 0.305) * (t / den);
 			const a = r * cosh;
 			const b = r * sinh;
-			const rgbc = unadapt(
-				mulM3(M1, [p2, a, b]).map(v => v / 1403),
-				env.fl,
-			);
-			return mulM3(CAT16I, rgbc.map((v, i) => v * env.dRgbInv[i])).map(v => v / 100);
+			const pre = mulM3(M1, [p2, a, b]).map(v => v / 1403);
+			if (!pre.every(v => Number.isFinite(v) && Math.abs(v) < 400)) return null;
+			const rgbc = unadapt(pre, env.fl);
+			const xyz = mulM3(CAT16I, rgbc.map((v, i) => v * env.dRgbInv[i])).map(v => v / 100);
+			return xyz.every(Number.isFinite) ? xyz : null;
 		}
 
-		return { toCiecam16, fromCiecam16 };
+		/** True when (J, C, h) lies inside (or on) the CAM16 solid. */
+		function inSolid(J, C, h) {
+			if (C <= 0) return true; // achromatic axis is always representable
+			return J > 0 && fromCiecam16Core(J, C, h) !== null;
+		}
+
+		/** Inverse: {J, C, h} -> XYZ (D65, relative). */
+		function fromCiecam16(J, C, h) {
+			if (J <= 0) return [0, 0, 0];
+			const direct = fromCiecam16Core(J, C, h);
+			if (direct) return direct;
+			// Outside the CAM16 solid: project to the largest representable
+			// chroma at this J and hue (C = 0 is always representable, so the
+			// bisection below is well-founded).
+			let lo = 0;
+			let hi = 1;
+			for (let i = 0; i < 48; i++) {
+				const mid = (lo + hi) / 2;
+				if (fromCiecam16Core(J, mid * C, h)) lo = mid;
+				else hi = mid;
+			}
+			// Stop a hair inside the boundary: right at it the cone responses
+			// approach ±400, the linear values diverge toward 1e15, and the
+			// float round-trip becomes numerically unstable.
+			return fromCiecam16Core(J, lo * C * (1 - 1e-3), h) || [0, 0, 0];
+		}
+
+		return { toCiecam16, fromCiecam16, inSolid };
 	})();
 
 	// Convenience wrappers over the canonical linear-sRGB state.
@@ -570,6 +614,7 @@ const CS = (() => {
 		// CIECAM16
 		cam16FromLin,
 		linFromCam16,
+		cam16InSolid: (J, C, h) => CAM.inSolid(J, C, h),
 		// Gamut
 		inSrgbGamut,
 		outOfGamut,

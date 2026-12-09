@@ -1,14 +1,28 @@
-/* Color Picker — straight-white UI restyled live by the user's own theme.
-   All chrome colors derive from --app-fg / --app-bg (see app.js). */
+/* Color Palette Designer — restyled to match the host site
+   (max-ruby.github.io/Max-Ruby): deep-navy ground, chalk ink,
+   vermillion accent. All chrome colors derive from --app-fg /
+   --app-bg, which app.js keeps in sync with the site theme. */
 
 :root {
-	--app-fg: #202124;
-	--app-bg: #ffffff;
+	color-scheme: dark;
+
+	--app-fg: #eef1f2;
+	--app-bg: #0a1626;
+	--surface: #0f2135;
 	--border: color-mix(in srgb, var(--app-fg) 22%, var(--app-bg));
 	--border-strong: color-mix(in srgb, var(--app-fg) 45%, var(--app-bg));
 	--panel-bg: color-mix(in srgb, var(--app-fg) 3.5%, var(--app-bg));
 	--muted: color-mix(in srgb, var(--app-fg) 62%, var(--app-bg));
-	--accent: color-mix(in srgb, var(--app-fg) 80%, var(--app-bg));
+	--accent: #e8563f;             /* the site's vermillion */
+}
+
+:root[data-tool-theme="light"] {
+	color-scheme: light;
+
+	--app-fg: #0d2a2c;
+	--app-bg: #cfe9e4;
+	--surface: #e8f6f2;
+	--accent: #b8371f;             /* vermillion, darkened for the teal ground */
 }
 
 * { box-sizing: border-box; }
@@ -54,7 +68,9 @@ body {
 	align-items: start;
 }
 
-#delta-e, #theme { grid-column: 1 / -1; }
+/* The picker spans the full width, matching the color-difference and
+   theme cards below it. */
+#picker-main, #swath, #delta-e, #theme { grid-column: 1 / -1; }
 
 @media (max-width: 980px) {
 	.layout { grid-template-columns: 1fr; }
@@ -104,7 +120,7 @@ input.hex {
 }
 
 input[type="text"] {
-	background: var(--app-bg);
+	background: var(--surface);
 	color: var(--app-fg);
 	border: 1px solid var(--border-strong);
 	border-radius: 5px;
@@ -127,6 +143,11 @@ input[type="text"]:focus {
 
 .oog-note.visible { display: inline-block; }
 
+/* The gamut warning sits below the picker, not above it. */
+.picker > .oog-note {
+	margin-top: 12px;
+}
+
 .theme-mode-note {
 	display: none;
 	font-size: 12.5px;
@@ -141,7 +162,7 @@ input[type="text"]:focus {
 .panel {
 	border: 1px solid var(--border);
 	border-radius: 8px;
-	background: var(--app-bg);
+	background: var(--surface);
 	margin-bottom: 8px;
 	overflow: hidden;
 }
@@ -255,7 +276,7 @@ canvas.plane.square {
 }
 
 .slider-row label { flex: 0 0 34px; color: var(--muted); }
-.slider-row input[type="range"] { flex: 1 1 auto; accent-color: var(--app-fg); }
+.slider-row input[type="range"] { flex: 1 1 auto; accent-color: var(--accent); }
 .slider-row output { flex: 0 0 52px; text-align: right; font: 12px ui-monospace, monospace; }
 
 .plane-hint {
@@ -341,7 +362,7 @@ canvas.plane.square {
 }
 
 .lock-toggle input {
-	accent-color: var(--app-fg);
+	accent-color: var(--accent);
 	cursor: pointer;
 }
 
@@ -358,15 +379,15 @@ canvas.plane.square {
 	gap: 8px;
 	border: 1px solid var(--border-strong);
 	border-radius: 999px;
-	background: var(--app-bg);
+	background: var(--surface);
 	padding: 3px 8px 3px 4px;
 	font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	cursor: pointer;
 }
 
 .palette-chip.active {
-	border-color: var(--app-fg);
-	box-shadow: 0 0 0 1px var(--app-fg);
+	border-color: var(--accent);
+	box-shadow: 0 0 0 1px var(--accent);
 }
 
 .palette-chip .chip-num {
@@ -418,6 +439,20 @@ button.btn:disabled {
 
 button.btn:disabled:hover { border-color: var(--border-strong); }
 
+/* --- color swath --- */
+
+.swath-wrap {
+	display: flex;
+	justify-content: center;
+	margin-top: 14px;
+}
+
+canvas.swath-canvas {
+	display: block;
+	max-width: 100%;
+	height: auto;
+}
+
 /* --- delta E (pairwise palette matrix) --- */
 
 .delta-metric-select {
@@ -433,9 +468,9 @@ button.btn.small {
 }
 
 button.btn.small.selected {
-	background: var(--app-fg);
+	background: var(--accent);
 	color: var(--app-bg);
-	border-color: var(--app-fg);
+	border-color: var(--accent);
 }
 
 .delta-table-wrap {
@@ -446,7 +481,7 @@ button.btn.small.selected {
 table.delta-matrix {
 	border-collapse: collapse;
 	font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	background: var(--app-bg);
+	background: var(--surface);
 }
 
 .delta-matrix th,
@@ -548,13 +583,15 @@ button.btn {
 	cursor: pointer;
 }
 
-button.btn:hover { border-color: var(--app-fg); }
+button.btn:hover { border-color: var(--accent); color: var(--accent); }
 
 button.btn.primary {
-	background: var(--app-fg);
+	background: var(--accent);
 	color: var(--app-bg);
-	border-color: var(--app-fg);
+	border-color: var(--accent);
 }
+
+button.btn.primary:hover { filter: brightness(1.1); color: var(--app-bg); }
 
 .theme-actions { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
 

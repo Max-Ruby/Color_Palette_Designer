@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Color Picker</title>
+  <title>Color Palette Designer — Max Ruby</title>
+  <meta name="robots" content="noindex">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="app-header">
-    <h1>Color Picker</h1>
+    <h1>Color Palette Designer</h1>
     <p class="tagline">
       sRGB · HSV · HSL · HSI · CIELAB (LCh) · CIECAM16 (JCh) · OKLAB (OKLCH)
     </p>
@@ -17,13 +18,15 @@
   <main class="layout">
     <section id="picker-main" class="picker" aria-label="Color palette"></section>
 
+    <section id="swath" class="card" aria-label="Color swath"></section>
+
     <section id="delta-e" class="card" aria-label="Color difference"></section>
 
     <section id="theme" class="card" aria-label="App theme"></section>
   </main>
 
   <footer class="app-footer">
-    <p>Made with AI, more or less shamelessly.</p>
+    <p>Made with the assistance of Qwen4.</p>
   </footer>
 
   <script src="color.js"></script>
